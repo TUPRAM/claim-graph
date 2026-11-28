@@ -23,18 +23,18 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.1.0",
-    "@vercel/blob": "^2.6.1",
+    "@vercel/blob": "^2.9.0",
     "@xyflow/react": "12.11.2",
     "better-sqlite3": "12.11.1",
     "dagre": "0.8.5",
     "geist": "^1.7.2",
     "html-to-image": "1.11.13",
-    "next": "16.2.10",
+    "next": "16.4.6",
     "openai": "6.47.0",
     "react": "19.2.7",
     "react-dom": "19.2.7",
-    "workflow": "4.6.0",
-    "zod": "4.4.3"
+    "workflow": "4.8.18",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.4",
@@ -50,7 +50,16 @@
   },
   "overrides": {
     "next": {
-      "postcss": "8.5.10"
+      "postcss": "8.5.34"
+    },
+    "@workflow/core": {
+      "devalue": "5.9.4"
+    },
+    "@vercel/cli-auth": {
+      "zod": "$zod"
+    },
+    "@vercel/cli-config": {
+      "zod": "$zod"
     }
   }
 }
