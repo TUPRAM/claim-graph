@@ -34,6 +34,7 @@ vi.mock("@xyflow/react", async () => {
 
   return {
     Background: () => null,
+    BaseEdge: () => null,
     BackgroundVariant: {
       Dots: "dots"
     },
@@ -45,6 +46,8 @@ vi.mock("@xyflow/react", async () => {
     MiniMap: () => null,
     Position: {
       Bottom: "bottom",
+      Left: "left",
+      Right: "right",
       Top: "top"
     },
     ReactFlow: ({

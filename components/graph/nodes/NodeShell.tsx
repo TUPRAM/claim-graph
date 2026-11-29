@@ -1,5 +1,7 @@
+import { Fragment } from "react";
 import { Handle, Position } from "@xyflow/react";
 import type { CSSProperties, PropsWithChildren } from "react";
+import type { HandleSide } from "@/lib/graph/layout";
 
 export interface NodeShellProps extends PropsWithChildren {
   tone: "question" | "claim" | "counterclaim" | "evidence" | "gap";
@@ -14,6 +16,19 @@ export interface NodeShellProps extends PropsWithChildren {
   targetPosition?: Position;
 }
 
+/**
+ * Connection points the layout routes edges through. "top-alt" and
+ * "bottom-rail" sit off-centre so lines that share a card edge do not overlap.
+ */
+const HANDLES: Array<{ side: HandleSide; position: Position; style?: CSSProperties }> = [
+  { side: "top", position: Position.Top },
+  { side: "top-alt", position: Position.Top, style: { left: "78%" } },
+  { side: "bottom", position: Position.Bottom },
+  { side: "bottom-rail", position: Position.Bottom, style: { left: 18 } },
+  { side: "left", position: Position.Left },
+  { side: "right", position: Position.Right }
+];
+
 export function NodeShell({
   tone,
   kindLabel,
@@ -21,9 +36,7 @@ export function NodeShell({
   summary,
   stance,
   sourceCount,
-  selected,
-  sourcePosition = Position.Bottom,
-  targetPosition = Position.Top
+  selected
 }: NodeShellProps) {
   const normalizedSummary = summary.trim();
   const showSummary =
@@ -32,8 +45,10 @@ export function NodeShell({
     normalizedSummary.toLowerCase() !== title.trim().toLowerCase();
   const showFooter = typeof sourceCount === "number" && sourceCount > 0;
   const hiddenHandleStyle: CSSProperties = {
-    width: 10,
-    height: 10,
+    width: 1,
+    height: 1,
+    minWidth: 0,
+    minHeight: 0,
     opacity: 0,
     pointerEvents: "none",
     border: 0,
@@ -50,16 +65,24 @@ export function NodeShell({
         .filter(Boolean)
         .join(" ")}
     >
-      <Handle
-        type="target"
-        position={targetPosition}
-        style={hiddenHandleStyle}
-      />
-      <Handle
-        type="source"
-        position={sourcePosition}
-        style={hiddenHandleStyle}
-      />
+      {HANDLES.map((handle) => (
+        <Fragment key={handle.side}>
+          <Handle
+            id={`${handle.side}-target`}
+            type="target"
+            position={handle.position}
+            isConnectable={false}
+            style={{ ...hiddenHandleStyle, ...handle.style }}
+          />
+          <Handle
+            id={`${handle.side}-source`}
+            type="source"
+            position={handle.position}
+            isConnectable={false}
+            style={{ ...hiddenHandleStyle, ...handle.style }}
+          />
+        </Fragment>
+      ))}
       <div className="graph-node__accent" aria-hidden="true" />
       <div className="graph-node__header">
         <span className="graph-node__kind">{kindLabel}</span>

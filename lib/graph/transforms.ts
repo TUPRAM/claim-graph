@@ -1,6 +1,6 @@
 import { Edge, MarkerType, Node, Position } from "@xyflow/react";
 import { getPrimaryCluster } from "@/lib/graph/score";
-import { layoutFlowGraph } from "@/lib/graph/layout";
+import { layoutFlowGraph, type LayoutEdgeData } from "@/lib/graph/layout";
 import type {
   ClaimGraph,
   DisagreementCluster,
@@ -137,52 +137,53 @@ function relationLabel(relation: EdgeRelation) {
   }
 }
 
-function relationStyle(relation: EdgeRelation, strength: number) {
-  const baseWidth = Math.max(1.4, Math.round(strength * 3));
+function relationColor(relation: EdgeRelation) {
   switch (relation) {
     case "supports":
-      return { stroke: "var(--color-support)", strokeWidth: baseWidth };
+      return "var(--color-support)";
     case "refutes":
-      return { stroke: "var(--color-refute)", strokeWidth: baseWidth };
+      return "var(--color-refute)";
     case "qualifies":
-      return { stroke: "var(--color-qualify)", strokeDasharray: "6 4", strokeWidth: baseWidth };
+      return "var(--color-qualify)";
     case "depends_on":
-      return { stroke: "var(--color-gap)", strokeDasharray: "2 5", strokeWidth: baseWidth };
+      return "var(--color-gap)";
   }
 }
 
-export function buildFlowGraph(graph: ClaimGraph) {
-  const edges: Edge[] = graph.edges.map((edge) => {
-    const label = relationLabel(edge.relation);
+/**
+ * Line weight follows what the edge means in the map, not its raw strength:
+ * the conflict between two positions is the loudest line, the links that only
+ * restate the layout (evidence under its claim, a position under the question)
+ * are the quietest.
+ */
+function edgeStyle(relation: EdgeRelation, role: LayoutEdgeData["role"]) {
+  const dashed =
+    relation === "qualifies" ? "6 5" : relation === "depends_on" ? "2 6" : undefined;
 
-    return {
-      id: edge.id,
-      source: edge.from,
-      target: edge.to,
-      type: "smoothstep",
-      ...(label ? { label } : {}),
-      animated: false,
-      markerEnd: { type: MarkerType.ArrowClosed },
-      style: relationStyle(edge.relation, edge.strength),
-      pathOptions: {
-        borderRadius: 18,
-        offset: 22
-      },
-      ...(label
-        ? {
-            labelStyle: {
-              fill: "var(--color-muted-strong)",
-              fontSize: 10,
-              fontWeight: 700
-            },
-            labelBgStyle: {
-              fill: "rgba(255, 255, 255, 0.96)",
-              fillOpacity: 0.96
-            }
-          }
-        : {})
-    };
-  });
+  if (role === "conflict") {
+    return { stroke: relationColor(relation), strokeWidth: 2.5 };
+  }
+
+  if (role === "stem" && relation === "supports") {
+    return { stroke: "var(--color-edge-quiet)", strokeWidth: 1.5 };
+  }
+
+  return {
+    stroke: relationColor(relation),
+    strokeWidth: 1.5,
+    ...(dashed ? { strokeDasharray: dashed } : {})
+  };
+}
+
+export function buildFlowGraph(graph: ClaimGraph) {
+  const rawEdges: Array<Edge<LayoutEdgeData>> = graph.edges.map((edge) => ({
+    id: edge.id,
+    source: edge.from,
+    target: edge.to,
+    type: "claim",
+    animated: false,
+    data: { relation: edge.relation, strength: edge.strength }
+  }));
 
   const rawNodes: FlowNode[] = [...graph.nodes]
     .sort(compareNodesForLayout)
@@ -208,8 +209,47 @@ export function buildFlowGraph(graph: ClaimGraph) {
     selectable: true
   }));
 
+  const layout = layoutFlowGraph(rawNodes, rawEdges);
+  const edges: Edge[] = layout.edges.map((edge) => {
+    const relation = edge.data?.relation ?? "supports";
+    const role = edge.data?.role;
+    const label = relationLabel(relation);
+    // Stems only restate that evidence sits under its claim; an arrowhead
+    // there is noise. Every other edge keeps its direction.
+    const showArrow = !(role === "stem" && relation === "supports");
+
+    return {
+      ...edge,
+      ...(label ? { label } : {}),
+      ...(showArrow
+        ? {
+            markerEnd: {
+              type: MarkerType.ArrowClosed,
+              width: 16,
+              height: 16,
+              color: role === "conflict" ? "var(--color-refute)" : "var(--color-edge-quiet)"
+            }
+          }
+        : {}),
+      style: edgeStyle(relation, role),
+      ...(label
+        ? {
+            labelStyle: {
+              fill: "var(--color-muted-strong)",
+              fontSize: 10,
+              fontWeight: 700
+            },
+            labelBgStyle: {
+              fill: "var(--color-panel)",
+              fillOpacity: 0.96
+            }
+          }
+        : {})
+    };
+  });
+
   return {
-    nodes: layoutFlowGraph(rawNodes, edges),
+    nodes: layout.nodes,
     edges
   };
 }

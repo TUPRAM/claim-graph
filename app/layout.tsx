@@ -1,10 +1,28 @@
 import type { Metadata } from "next";
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
+import { Bricolage_Grotesque, Newsreader } from "next/font/google";
 import { DevEntry } from "@/components/dev/DevEntry";
+import { THEME_INIT_SCRIPT } from "@/components/ui/ThemeToggle";
 import { ensureAnalysisRuntimeBootstrapped } from "@/lib/server/analyze-runner";
 import { isHostedStorageDriverSelected } from "@/lib/server/storage/config";
 import "./globals.css";
+
+// Display type for the few large lines; an italic serif for quoted sources,
+// so an excerpt never reads as something ClaimGraph said.
+const bricolage = Bricolage_Grotesque({
+  subsets: ["latin"],
+  weight: ["600"],
+  variable: "--font-bricolage",
+  display: "swap"
+});
+const newsreader = Newsreader({
+  subsets: ["latin"],
+  weight: ["400"],
+  style: ["italic"],
+  variable: "--font-newsreader",
+  display: "swap"
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://claim-graph.vercel.app"),
@@ -51,7 +69,14 @@ export default function RootLayout({
   const showDevEntry = process.env.CLAIMGRAPH_SHOW_DEV_ENTRY === "true";
 
   return (
-    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
+    <html
+      lang="en"
+      className={`${GeistSans.variable} ${GeistMono.variable} ${bricolage.variable} ${newsreader.variable}`}
+      suppressHydrationWarning
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body>
         {children}
         {showDevEntry ? <DevEntry /> : null}

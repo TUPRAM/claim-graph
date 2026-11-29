@@ -664,6 +664,9 @@ function buildHostedFailurePayload(): WorkspaceGraphPayload {
   });
 }
 
+// Saved views and filters live under their own disclosure in the Compare tab.
+const reviewTools = () => document.querySelector(".review-tools") as HTMLElement;
+
 describe("WorkspaceScreen smoke path", () => {
   const originalFetch = global.fetch;
   const originalCreateObjectUrl = URL.createObjectURL;
@@ -762,14 +765,24 @@ describe("WorkspaceScreen smoke path", () => {
     expect(screen.queryByText("Workspace assessment")).toBeNull();
     expect(screen.queryByText("Run diagnostics")).toBeNull();
 
+    // The Details tab opens first and describes only the selected card.
+    expect(screen.getByRole("tab", { name: "Details" }).getAttribute("aria-selected")).toBe("true");
+    await within(screen.getByRole("region", { name: "Evidence" })).findByText(
+      "Where this came from"
+    );
+    expect(screen.queryByRole("heading", { name: "Map controls" })).toBeNull();
+
+    // Conflict-wide excerpts and map tools live on the Compare tab.
+    screen.getByRole("tab", { name: "Compare sides" }).click();
     expect((await screen.findAllByText("source excerpt")).length).toBeGreaterThan(0);
     expect((await screen.findAllByText("cited source summary")).length).toBeGreaterThan(0);
     expect((await screen.findAllByText("file excerpt")).length).toBeGreaterThan(0);
     screen.getByRole("heading", { name: "Map controls" }).click();
-    screen.getByRole("heading", { name: "Health gains versus merchant downside" }).click();
+    screen.getByRole("heading", { name: "Health gains versus merchant downside", level: 2 }).click();
     await screen.findByRole("region", { name: "Branch comparison overview" });
-    const blockersRegion = screen.getByRole("region", { name: "Open gaps" });
-    within(blockersRegion).getByText("Transit and loading access remain unresolved");
+    expect(
+      screen.getAllByText("Transit and loading access remain unresolved").length
+    ).toBeGreaterThan(0);
 
     screen.getByRole("button", { name: "Claim B" }).click();
 
@@ -782,44 +795,38 @@ describe("WorkspaceScreen smoke path", () => {
       .getByRole("button", { name: "Inspect node" })
       .click();
 
-    const selectedNodeRegion = screen.getByRole("region", {
-      name: "Selected node details"
+    // Inspecting a card from the comparison returns to its Details.
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "Details" }).getAttribute("aria-selected")).toBe("true");
     });
 
-    await within(selectedNodeRegion).findByText(
-      "Some merchants lose convenience-driven sales"
-    );
-    await within(selectedNodeRegion).findByText(/Source trail visible:/);
-    await within(selectedNodeRegion).findByText("thin grounding");
-    await within(selectedNodeRegion).findByText("source limits");
+    const inspectorPanel = screen.getByRole("complementary", { name: "Map inspector" });
 
-    const summaryRegion = screen.getByRole("region", {
-      name: "Summary"
+    await within(inspectorPanel).findByRole("heading", {
+      name: "Some merchants lose convenience-driven sales",
+      level: 2
     });
+    await within(screen.getByRole("region", { name: "Support" })).findByText("Thin");
+    await within(screen.getByRole("region", { name: "Evidence" })).findByText(/^Limits:/);
+    expect(screen.queryByText(/keeps the opposing branch explicit/)).toBeNull();
 
-    await within(summaryRegion).findByText(
-      "This downside signal is grounded in one web summary, not a direct comparative study."
-    );
-    within(summaryRegion).getByText("Grounding notes").click();
-    await within(summaryRegion).findByText(
-      "Some source metadata is limited: source type or publication date could not be verified for every linked web source."
-    );
+    screen.getByRole("tab", { name: "Compare sides" }).click();
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Source filter" }), {
+    fireEvent.change(await screen.findByRole("combobox", { name: "Source filter" }), {
       target: { value: "source_file_1" }
     });
 
     await screen.findByText("No conflict sources remain after the current source filter.");
 
     screen.getByRole("button", { name: "Save view" }).click();
-    await screen.findByRole("button", {
+    await within(reviewTools()).findByRole("button", {
       name: /^Some merchants lose convenience-driven sales/
     });
 
     screen.getByRole("button", { name: "All branches" }).click();
     await screen.findByRole("region", { name: "Claim A branch" });
 
-    screen.getByRole("button", {
+    within(reviewTools()).getByRole("button", {
       name: /^Some merchants lose convenience-driven sales/
     }).click();
 
@@ -855,18 +862,24 @@ describe("WorkspaceScreen smoke path", () => {
     const clusterPicker = screen.getByRole("combobox", { name: "Conflict" });
     fireEvent.change(clusterPicker, { target: { value: "cluster_2" } });
 
-    await screen.findByRole("heading", {
-      name: "Delivery and access uncertainty"
-    });
+    // The comparison view follows the conflict picked on the toolbar.
+    await within(screen.getByRole("region", { name: "Conflict comparison" })).findByRole(
+      "heading",
+      { name: "Delivery and access uncertainty" }
+    );
 
-    const unresolvedToggle = screen.getByRole("button", { name: "Open gaps" });
+    const unresolvedToggle = screen.getByRole("button", { name: "Open questions" });
     expect(unresolvedToggle.getAttribute("aria-pressed")).toBe("false");
     unresolvedToggle.click();
 
     await waitFor(() => {
       expect(unresolvedToggle.getAttribute("aria-pressed")).toBe("true");
     });
-    await screen.findByText("Selected node is part of the unresolved branch");
+    // Open-gaps mode moves the selection onto a gap, and Details describes it.
+    screen.getByRole("tab", { name: "Details" }).click();
+    await within(
+      screen.getByRole("complementary", { name: "Map inspector" })
+    ).findByText("Open question");
 
     const strongestToggle = screen.getByRole("button", { name: "Main conflict" });
     expect(strongestToggle.getAttribute("aria-pressed")).toBe("true");
@@ -1021,8 +1034,9 @@ describe("WorkspaceScreen smoke path", () => {
     })).click();
     await screen.findByRole("complementary", { name: "Map inspector" });
 
-    screen.getByRole("heading", { name: "Map controls" }).click();
-    screen.getByRole("heading", { name: "Health gains versus merchant downside" }).click();
+    screen.getByRole("tab", { name: "Compare sides" }).click();
+    (await screen.findByRole("heading", { name: "Map controls" })).click();
+    screen.getByRole("heading", { name: "Health gains versus merchant downside", level: 2 }).click();
     screen.getByRole("button", { name: "Claim B" }).click();
     await waitFor(() => {
       expect(screen.queryByRole("region", { name: "Claim A branch" })).toBeNull();
@@ -1044,8 +1058,9 @@ describe("WorkspaceScreen smoke path", () => {
     });
 
     await screen.findByRole("complementary", { name: "Map inspector" });
-    screen.getByRole("heading", { name: "Map controls" }).click();
-    screen.getByRole("heading", { name: "Health gains versus merchant downside" }).click();
+    screen.getByRole("tab", { name: "Compare sides" }).click();
+    (await screen.findByRole("heading", { name: "Map controls" })).click();
+    screen.getByRole("heading", { name: "Health gains versus merchant downside", level: 2 }).click();
 
     await waitFor(() => {
       expect(screen.queryByRole("region", { name: "Claim A branch" })).toBeNull();
@@ -1089,7 +1104,7 @@ describe("WorkspaceScreen smoke path", () => {
     fireEvent.keyDown(window, { key: "u" });
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Open gaps" }).getAttribute("aria-pressed")).toBe(
+      expect(screen.getByRole("button", { name: "Open questions" }).getAttribute("aria-pressed")).toBe(
         "true"
       );
     });
