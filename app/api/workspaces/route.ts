@@ -1,3 +1,4 @@
+import { requireMapCreationAccess } from "@/lib/server/guest-access";
 import { NextResponse } from "next/server";
 import { getClaimGraphRuntimeConfig } from "@/lib/claimgraph/config";
 import {
@@ -487,6 +488,13 @@ export async function POST(request: Request) {
 
   if (originRejection) {
     return originRejection;
+  }
+
+  // Guests may only read. Refuse before any limit is consumed or data stored.
+  const guestRejection = requireMapCreationAccess(request);
+
+  if (guestRejection) {
+    return guestRejection;
   }
 
   const controls = await getEffectivePublicBetaControls();

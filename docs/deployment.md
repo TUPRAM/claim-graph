@@ -37,6 +37,17 @@ Use [`.env.example`](../.env.example) as the configuration inventory. It
 contains safe placeholders only; real values belong in the hosting platform's
 secret store.
 
+## Guest access
+
+ClaimGraph has no accounts yet, so every visitor is a guest. By default a guest
+may only read: the demo map and maps shared by link. Creating a map and
+starting analysis return `403` with `code: "account_required"`, so a visitor
+cannot spend the deployment's model-provider key. A signed-in developer session
+is still allowed through.
+
+`CLAIMGRAPH_GUEST_ACCESS=open` restores open creation and analysis. Use it for
+local development and automated tests only, never in production.
+
 ## Required production boundaries
 
 Before enabling anonymous traffic, confirm all of the following:
