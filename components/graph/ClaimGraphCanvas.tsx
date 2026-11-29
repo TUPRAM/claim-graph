@@ -2,7 +2,7 @@
 
 import "@xyflow/react/dist/style.css";
 
-import { useEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import {
   applyNodeChanges,
   Background,
@@ -11,12 +11,15 @@ import {
   MiniMap,
   ReactFlow,
   type Edge,
+  type EdgeTypes,
+  type FitViewOptions,
   type NodeChange,
   type NodeTypes,
   type ReactFlowInstance
 } from "@xyflow/react";
 import { buildFlowGraph, type FlowNode } from "@/lib/graph/transforms";
 import type { ClaimGraph } from "@/types/claimgraph";
+import { ClaimEdge } from "@/components/graph/edges/ClaimEdge";
 import { ClaimNode } from "@/components/graph/nodes/ClaimNode";
 import { CounterclaimNode } from "@/components/graph/nodes/CounterclaimNode";
 import { EvidenceNode } from "@/components/graph/nodes/EvidenceNode";
@@ -31,6 +34,10 @@ const nodeTypes = {
   gap: GapNode
 } satisfies NodeTypes;
 
+const edgeTypes = {
+  claim: ClaimEdge
+} satisfies EdgeTypes;
+
 const NODE_CLICK_DISTANCE_PX = 8;
 const NODE_DRAG_THRESHOLD_PX = 4;
 const COMPACT_VIEW_QUERY = "(max-width: 640px)";
@@ -41,7 +48,15 @@ const DESKTOP_FOCUS_PADDING = 0.1;
 const COMPACT_FOCUS_PADDING = 0.2;
 const DESKTOP_FOCUS_MAX_ZOOM = 1.16;
 const COMPACT_FOCUS_MAX_ZOOM = 1.04;
-const DESKTOP_SELECTION_ZOOM = 1;
+const WHOLE_MAP_PADDING = 0.04;
+const WHOLE_MAP_MAX_ZOOM = 1;
+/** Below this zoom card text stops being readable, so frame the focus instead. */
+const WHOLE_MAP_MIN_ZOOM = 0.58;
+const VIEW_SETTLE_MS = 60;
+const VIEW_TRANSITION_MS = 320;
+const SELECTION_EDGE_MARGIN = 16;
+const FRAME_RETRY_LIMIT = 12;
+const FRAME_RETRY_MS = 80;
 const DIMMED_NODE_OPACITY = 0.72;
 const DIMMED_EDGE_OPACITY = 0.28;
 
@@ -50,6 +65,27 @@ function getNodeCenter(node: FlowNode) {
     x: node.position.x + (node.width ?? 0) / 2,
     y: node.position.y + (node.height ?? 0) / 2
   };
+}
+
+function getFitZoom(
+  nodes: FlowNode[],
+  canvas: { width: number; height: number },
+  padding: number
+) {
+  if (!nodes.length || !canvas.width || !canvas.height) {
+    return 1;
+  }
+
+  const left = Math.min(...nodes.map((node) => node.position.x));
+  const top = Math.min(...nodes.map((node) => node.position.y));
+  const right = Math.max(...nodes.map((node) => node.position.x + (node.width ?? 0)));
+  const bottom = Math.max(...nodes.map((node) => node.position.y + (node.height ?? 0)));
+  const usable = 1 - padding * 2;
+
+  return Math.min(
+    (canvas.width * usable) / Math.max(1, right - left),
+    (canvas.height * usable) / Math.max(1, bottom - top)
+  );
 }
 
 function matchesMediaQuery(query: string) {
@@ -184,6 +220,47 @@ export function ClaimGraphCanvas({
     () => matchesMediaQuery(CONSTRAINED_VIEW_QUERY)
   );
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const setShellRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      shellRef.current = element;
+
+      if (typeof captureRef === "function") {
+        captureRef(element);
+      } else if (captureRef) {
+        (captureRef as { current: HTMLDivElement | null }).current = element;
+      }
+    },
+    [captureRef]
+  );
+
+  useEffect(() => {
+    const element = shellRef.current;
+
+    if (!element) {
+      return;
+    }
+
+    const measure = () => {
+      const rect = element.getBoundingClientRect();
+      const next = { width: Math.round(rect.width), height: Math.round(rect.height) };
+
+      setCanvasSize((current) =>
+        current.width === next.width && current.height === next.height ? current : next
+      );
+    };
+
+    measure();
+
+    if (typeof ResizeObserver !== "function") {
+      return;
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const handledSelectionFitTokenRef = useRef(0);
   const minimapNodeColor = (node: FlowNode) => {
     switch (node.data.kind) {
@@ -251,7 +328,6 @@ export function ClaimGraphCanvas({
         return {
           ...edge,
           className: edgeClasses,
-          animated: Boolean(highlightedEdgeIds?.has(edge.id)),
           style: {
             ...(edge.style ?? {}),
             opacity: dimmed ? DIMMED_EDGE_OPACITY : 1
@@ -297,168 +373,187 @@ export function ClaimGraphCanvas({
     };
   }, []);
 
+  // --- Viewport policy -----------------------------------------------------
+  // 1. The map is framed whenever the *view* changes: first load, a different
+  //    focus or filter, Reset, or the canvas itself resizing (the inspector
+  //    opening or closing). On wide screens the whole map is shown if it stays
+  //    readable; otherwise the focused nodes are framed.
+  // 2. Selecting a node never re-frames the map on wide screens. It only pans
+  //    if the selected card would otherwise be off-canvas.
+  const nodeIdsKey = useMemo(
+    () => renderedGraph.nodes.map((node) => node.id).join("|"),
+    [renderedGraph.nodes]
+  );
+  const viewportNodeIdsKey = useMemo(
+    () => (viewportNodeIds ? [...viewportNodeIds].sort().join("|") : ""),
+    [viewportNodeIds]
+  );
+  const focusNodeIdsKey = useMemo(
+    () => (focusNodeIds ? [...focusNodeIds].sort().join("|") : ""),
+    [focusNodeIds]
+  );
+  const latestRef = useRef({ displayNodes, viewportNodeIds, focusNodeIds, selectedNodeId });
+  latestRef.current = { displayNodes, viewportNodeIds, focusNodeIds, selectedNodeId };
+
   useEffect(() => {
-    if (!instance) {
+    if (!instance || !nodeIdsKey) {
       return;
     }
 
-    if (selectedNodeId && selectionFitToken > handledSelectionFitTokenRef.current) {
-      const selectedNode = displayNodes.find((node) => node.id === selectedNodeId);
+    let cancelled = false;
+    let retryTimer: number | undefined;
 
-      if (selectedNode) {
-        const connectedNodeIds = new Set<string>();
-
-        for (const edge of renderedGraph.edges) {
-          if (edge.source === selectedNodeId) {
-            connectedNodeIds.add(edge.target);
-          }
-
-          if (edge.target === selectedNodeId) {
-            connectedNodeIds.add(edge.source);
-          }
+    // fitView is a no-op until React Flow has measured the nodes, so retry
+    // briefly instead of leaving a freshly loaded map at the origin.
+    const frame = (options: FitViewOptions<FlowNode>, attempt = 0) => {
+      void Promise.resolve(instance.fitView(options)).then((framed) => {
+        if (framed || cancelled || attempt >= FRAME_RETRY_LIMIT) {
+          return;
         }
 
-        const selectedCenterX = selectedNode.position.x + (selectedNode.width ?? 0) / 2;
-        const selectedCenterY = selectedNode.position.y + (selectedNode.height ?? 0) / 2;
-        const nearestConnectedNodes = displayNodes
-          .filter((node) => connectedNodeIds.has(node.id))
-          .map((node) => {
-            const centerX = node.position.x + (node.width ?? 0) / 2;
-            const centerY = node.position.y + (node.height ?? 0) / 2;
-            return {
-              node,
-              distance: Math.hypot(centerX - selectedCenterX, centerY - selectedCenterY)
-            };
-          })
-          .filter((item) => item.distance <= COMPACT_VIEW_NEIGHBOR_DISTANCE)
-          .sort((left, right) => left.distance - right.distance)
-          .slice(0, COMPACT_VIEW_NEIGHBOR_LIMIT)
-          .map((item) => item.node);
-
-        const fitSelectedNode = (duration = 450) => {
-          if (isCompactView) {
-            const compactNodes = [selectedNode, ...nearestConnectedNodes];
-
-            instance.fitView({
-              nodes: compactNodes,
-              padding: Math.max(fitPadding, COMPACT_FOCUS_PADDING),
-              maxZoom: COMPACT_FOCUS_MAX_ZOOM,
-              duration
-            });
-            return;
-          }
-
-          instance.setCenter(selectedCenterX, selectedCenterY, {
-            zoom: DESKTOP_SELECTION_ZOOM,
-            duration
-          });
-        };
-
-        const alignSelectedNodeToCanvas = (duration = 220) => {
-          if (isCompactView) {
-            return;
-          }
-
-          const selectedElement = Array.from(
-            document.querySelectorAll<HTMLElement>(".react-flow__node")
-          ).find((element) => element.querySelector(".graph-node--selected"));
-          const canvasElement = document.querySelector<HTMLElement>(".canvas-shell");
-
-          if (!selectedElement || !canvasElement) {
-            return;
-          }
-
-          const selectedRect = selectedElement.getBoundingClientRect();
-          const canvasRect = canvasElement.getBoundingClientRect();
-          const selectedScreenCenterX = selectedRect.left + selectedRect.width / 2;
-          const selectedScreenCenterY = selectedRect.top + selectedRect.height / 2;
-          const canvasScreenCenterX = canvasRect.left + canvasRect.width / 2;
-          const canvasScreenCenterY = canvasRect.top + canvasRect.height / 2;
-          const viewport = instance.getViewport();
-
-          instance.setViewport(
-            {
-              ...viewport,
-              x: viewport.x + (canvasScreenCenterX - selectedScreenCenterX),
-              y: viewport.y + (canvasScreenCenterY - selectedScreenCenterY)
-            },
-            { duration }
-          );
-        };
-
-        fitSelectedNode();
-        window.setTimeout(() => {
-          fitSelectedNode(220);
-          window.setTimeout(() => alignSelectedNodeToCanvas(), 240);
-        }, 220);
-
-        handledSelectionFitTokenRef.current = selectionFitToken;
-        return;
-      }
-    }
-
-    if (
-      selectedNodeId &&
-      selectionFitToken > 0 &&
-      selectionFitToken === handledSelectionFitTokenRef.current &&
-      resetToken === 0
-    ) {
-      return;
-    }
-
-    if (viewportNodeIds?.size) {
-      const viewportNodes = displayNodes.filter((node) => viewportNodeIds.has(node.id));
-      const fitNodes =
-        isConstrainedView
-          ? chooseCompactViewportNodes(viewportNodes, selectedNodeId, false, false)
-          : viewportNodes;
-      const compactFitNodes = fitNodes.length >= 2 ? fitNodes : viewportNodes;
-
-      if (compactFitNodes.length) {
-        instance.fitView({
-          nodes: compactFitNodes,
-          padding: Math.max(fitPadding, isCompactView ? COMPACT_FOCUS_PADDING : DESKTOP_FOCUS_PADDING),
-          maxZoom: isCompactView ? COMPACT_FOCUS_MAX_ZOOM : DESKTOP_FOCUS_MAX_ZOOM,
-          duration: 450
-        });
-        return;
-      }
-    }
-
-    if (focusNodeIds && focusClusterId) {
-      const focusNodes = displayNodes.filter((node) => focusNodeIds.has(node.id));
-
-      if (focusNodes.length) {
-        instance.fitView({
-          nodes: focusNodes,
-          padding: Math.max(fitPadding, isCompactView ? COMPACT_FOCUS_PADDING : DESKTOP_FOCUS_PADDING),
-          maxZoom: isCompactView ? COMPACT_FOCUS_MAX_ZOOM : DESKTOP_FOCUS_MAX_ZOOM,
-          duration: 450
-        });
-        return;
-      }
-    }
-
-    if (resetToken > 0 || viewportKey === "all") {
-      instance.fitView({
-        padding: fitPadding,
-        duration: 450
+        retryTimer = window.setTimeout(() => frame(options, attempt + 1), FRAME_RETRY_MS);
       });
-    }
+    };
+
+    const timer = window.setTimeout(() => {
+      const latest = latestRef.current;
+      const allNodes = latest.displayNodes;
+
+      if (!allNodes.length) {
+        return;
+      }
+
+      const subsetIds = latest.viewportNodeIds?.size
+        ? latest.viewportNodeIds
+        : focusClusterId && latest.focusNodeIds?.size
+          ? latest.focusNodeIds
+          : null;
+      const subsetNodes = subsetIds
+        ? allNodes.filter((node) => subsetIds.has(node.id))
+        : [];
+
+      if (isConstrainedView) {
+        const compactNodes = subsetNodes.length
+          ? chooseCompactViewportNodes(subsetNodes, latest.selectedNodeId, false, false)
+          : [];
+        const fitNodes = compactNodes.length >= 2 ? compactNodes : subsetNodes;
+
+        frame({
+          ...(fitNodes.length ? { nodes: fitNodes } : {}),
+          padding: Math.max(fitPadding, isCompactView ? COMPACT_FOCUS_PADDING : DESKTOP_FOCUS_PADDING),
+          maxZoom: isCompactView ? COMPACT_FOCUS_MAX_ZOOM : DESKTOP_FOCUS_MAX_ZOOM,
+          duration: VIEW_TRANSITION_MS
+        });
+        return;
+      }
+
+      const wholeMapZoom = getFitZoom(allNodes, canvasSize, WHOLE_MAP_PADDING);
+      const showWholeMap = !subsetNodes.length || wholeMapZoom >= WHOLE_MAP_MIN_ZOOM;
+
+      frame({
+        ...(showWholeMap ? {} : { nodes: subsetNodes }),
+        padding: WHOLE_MAP_PADDING,
+        maxZoom: WHOLE_MAP_MAX_ZOOM,
+        duration: VIEW_TRANSITION_MS
+      });
+    }, VIEW_SETTLE_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      window.clearTimeout(retryTimer);
+    };
   }, [
-    displayNodes,
+    canvasSize,
     fitPadding,
     focusClusterId,
-    focusNodeIds,
+    focusNodeIdsKey,
     instance,
     isCompactView,
     isConstrainedView,
-    renderedGraph.edges,
+    nodeIdsKey,
     resetToken,
-    selectionFitToken,
-    selectedNodeId,
     viewportKey,
-    viewportNodeIds
+    viewportNodeIdsKey
+  ]);
+
+  useEffect(() => {
+    if (!instance || selectionFitToken <= handledSelectionFitTokenRef.current) {
+      return;
+    }
+
+    handledSelectionFitTokenRef.current = selectionFitToken;
+
+    // Wait for the inspector to take its space and the map to re-frame.
+    const timer = window.setTimeout(() => {
+      const latest = latestRef.current;
+      const selectedNode = latest.displayNodes.find(
+        (node) => node.id === latest.selectedNodeId
+      );
+
+      if (!selectedNode) {
+        return;
+      }
+
+      if (isCompactView) {
+        const neighbourIds = new Set<string>();
+
+        for (const edge of renderedGraph.edges) {
+          if (edge.source === selectedNode.id) {
+            neighbourIds.add(edge.target);
+          }
+
+          if (edge.target === selectedNode.id) {
+            neighbourIds.add(edge.source);
+          }
+        }
+
+        const neighbours = sortNodesByDistance(
+          latest.displayNodes.filter(
+            (node) =>
+              neighbourIds.has(node.id) &&
+              getNodeDistance(node, selectedNode) <= COMPACT_VIEW_NEIGHBOR_DISTANCE
+          ),
+          selectedNode
+        ).slice(0, COMPACT_VIEW_NEIGHBOR_LIMIT);
+
+        instance.fitView({
+          nodes: [selectedNode, ...neighbours],
+          padding: Math.max(fitPadding, COMPACT_FOCUS_PADDING),
+          maxZoom: COMPACT_FOCUS_MAX_ZOOM,
+          duration: VIEW_TRANSITION_MS
+        });
+        return;
+      }
+
+      const viewport = instance.getViewport();
+      const left = selectedNode.position.x * viewport.zoom + viewport.x;
+      const top = selectedNode.position.y * viewport.zoom + viewport.y;
+      const right = left + (selectedNode.width ?? 0) * viewport.zoom;
+      const bottom = top + (selectedNode.height ?? 0) * viewport.zoom;
+      const fullyVisible =
+        left >= SELECTION_EDGE_MARGIN &&
+        top >= SELECTION_EDGE_MARGIN &&
+        right <= canvasSize.width - SELECTION_EDGE_MARGIN &&
+        bottom <= canvasSize.height - SELECTION_EDGE_MARGIN;
+
+      if (!fullyVisible) {
+        const centre = getNodeCenter(selectedNode);
+        instance.setCenter(centre.x, centre.y, {
+          zoom: viewport.zoom,
+          duration: VIEW_TRANSITION_MS
+        });
+      }
+    }, VIEW_SETTLE_MS + VIEW_TRANSITION_MS + 80);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    canvasSize,
+    fitPadding,
+    instance,
+    isCompactView,
+    renderedGraph.edges,
+    selectionFitToken
   ]);
 
   function onNodesChange(changes: NodeChange<FlowNode>[]) {
@@ -466,11 +561,12 @@ export function ClaimGraphCanvas({
   }
 
   return (
-    <div className="canvas-shell" ref={captureRef} data-claimgraph-canvas="true">
+    <div className="canvas-shell" ref={setShellRef} data-claimgraph-canvas="true">
       <ReactFlow
         nodes={displayNodes}
         edges={renderedGraph.edges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         onInit={setInstance}
         onNodesChange={onNodesChange}
         onNodeClick={(_event: unknown, node: { id: string }) => onNodeSelect(node.id)}

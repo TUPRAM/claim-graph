@@ -876,7 +876,7 @@ async function runViewportCheck(client, baseUrl, viewport, screenshotRecorder) {
   const initialReadabilityMetrics = await evaluate(
     client,
     `(() => {
-      const controls = Array.from(document.querySelectorAll('.workspace-command-bar, .status-banner, .workspace-floating-toolbar, .react-flow__controls'))
+      const controls = Array.from(document.querySelectorAll('.ws-top, .workspace-floating-toolbar, .react-flow__controls'))
         .map((element) => element.getBoundingClientRect())
         .filter((rect) => rect.width > 0 && rect.height > 0);
       const visibleNodes = Array.from(document.querySelectorAll('.react-flow__node'))
@@ -970,21 +970,19 @@ async function runViewportCheck(client, baseUrl, viewport, screenshotRecorder) {
         sections: Array.from(
           inspector.querySelectorAll('.node-inspector > [aria-label]')
         ).map((section) => section.getAttribute('aria-label')),
-        selectedNodeTitle: inspector.querySelector('[aria-label="Selected node details"] h2')?.textContent?.trim() ?? "",
-        summaryTitle: inspector.querySelector('[aria-label="Summary"] h2')?.textContent?.trim() ?? "",
-        evidenceTitle: inspector.querySelector('[aria-label="Evidence"] h2')?.textContent?.trim() ?? "",
-        sourcesTitle: inspector.querySelector('[aria-label="Sources"] h2')?.textContent?.trim() ?? ""
+        selectedNodeTitle: inspector.querySelector('.workspace-inspector-drawer__header h2')?.textContent?.trim() ?? "",
+        summaryTitle: inspector.querySelector('[aria-label="Summary"] h3')?.textContent?.trim() ?? "",
+        evidenceTitle: inspector.querySelector('[aria-label="Evidence"] h3')?.textContent?.trim() ?? "",
+        sourcesTitle: inspector.querySelector('[aria-label="Connections"] h3')?.textContent?.trim() ?? ""
       };
     })()`
   );
 
   const expectedInspectorSections = [
-    "Selected node details",
     "Summary",
+    "Support",
     "Evidence",
-    "Sources",
-    "Related nodes",
-    "Open gaps"
+    "Connections"
   ];
 
   if (!inspectorMetrics) {
@@ -1093,11 +1091,10 @@ async function runViewportCheck(client, baseUrl, viewport, screenshotRecorder) {
     );
   }
 
-  // React Flow recenters the selected node asynchronously even when the QA run
-  // is not saving screenshots. Measure only after the same stabilization
-  // window in both smoke and review modes so the fast path cannot observe the
-  // outgoing transform and report an impossible off-screen canvas center.
-  await sleep(760);
+  // Selecting a card no longer recentres the map: the whole map is re-framed
+  // beside the details panel and the selected card only has to stay fully in
+  // view. Measure after the re-frame has settled.
+  await sleep(900);
 
   if (!viewport.mobile) {
     const selectedCenterMetrics = await evaluate(
@@ -1108,21 +1105,21 @@ async function runViewportCheck(client, baseUrl, viewport, screenshotRecorder) {
         if (!node || !canvas) return null;
         const nodeRect = node.getBoundingClientRect();
         const canvasRect = canvas.getBoundingClientRect();
-        const nodeCenterX = nodeRect.left + nodeRect.width / 2;
-        const canvasCenterX = canvasRect.left + canvasRect.width / 2;
         return {
-          deltaX: Math.round(nodeCenterX - canvasCenterX),
-          allowedDeltaX: Math.round(canvasRect.width * 0.18),
-          nodeCenterX: Math.round(nodeCenterX),
-          canvasCenterX: Math.round(canvasCenterX),
-          canvasWidth: Math.round(canvasRect.width)
+          fullyVisible:
+            nodeRect.left >= canvasRect.left - 1 &&
+            nodeRect.right <= canvasRect.right + 1 &&
+            nodeRect.top >= canvasRect.top - 1 &&
+            nodeRect.bottom <= canvasRect.bottom + 1,
+          node: [nodeRect.left, nodeRect.top, nodeRect.right, nodeRect.bottom].map(Math.round),
+          canvas: [canvasRect.left, canvasRect.top, canvasRect.right, canvasRect.bottom].map(Math.round)
         };
       })()`
     );
 
-    if (!selectedCenterMetrics || Math.abs(selectedCenterMetrics.deltaX) > selectedCenterMetrics.allowedDeltaX) {
+    if (!selectedCenterMetrics || !selectedCenterMetrics.fullyVisible) {
       throw new Error(
-        `${viewport.name} selected graph node is not centered in the graph region: ${JSON.stringify(selectedCenterMetrics)}`
+        `${viewport.name} selected graph node is not fully visible in the graph region: ${JSON.stringify(selectedCenterMetrics)}`
       );
     }
   }
@@ -1139,7 +1136,7 @@ async function runViewportCheck(client, baseUrl, viewport, screenshotRecorder) {
   if (viewport.mobile) {
     await evaluate(
       client,
-      `Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Filters')?.click()`
+      `Array.from(document.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Filters' || button.textContent?.trim() === 'Filters')?.click()`
     );
     await waitForCondition(
       client,

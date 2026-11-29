@@ -11,7 +11,7 @@ export function GapNode({
   return (
     <NodeShell
       tone="gap"
-      kindLabel="Open gap"
+      kindLabel="Open question"
       title={data.title}
       summary={data.summary}
       confidence={data.confidence}

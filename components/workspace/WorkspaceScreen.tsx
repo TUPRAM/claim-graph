@@ -6,6 +6,11 @@ import { ClaimGraphCanvas } from "@/components/graph/ClaimGraphCanvas";
 import { GraphLegend } from "@/components/graph/GraphLegend";
 import { GraphToolbar } from "@/components/graph/GraphToolbar";
 import { CitationPanel } from "@/components/sidebar/CitationPanel";
+import { ConflictCompare } from "@/components/sidebar/ConflictCompare";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { rememberMap } from "@/lib/recent-maps";
+import { WorkspaceLoading } from "@/components/workspace/WorkspaceLoading";
+import { getNodeKindLabel, NodeDetails } from "@/components/sidebar/NodeDetails";
 import { useAnalysisRunControl } from "@/components/workspace/hooks/useAnalysisRunControl";
 import { useGraphFocusMode } from "@/components/workspace/hooks/useGraphFocusMode";
 import { useWorkspaceReviewState } from "@/components/workspace/hooks/useWorkspaceReviewState";
@@ -16,6 +21,7 @@ import {
 import { useWorkspaceExports } from "@/components/workspace/hooks/useWorkspaceExports";
 import { buildSourceNoteLimitationSummary } from "@/lib/provenance/source-notes";
 import { assessPublicGraphQuality } from "@/lib/graph/public-quality";
+import { collectFocusNodeIds } from "@/lib/graph/transforms";
 import {
   getGraphSourceCountLabel,
   getGraphSourceMode,
@@ -80,6 +86,18 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }) {
   const [branchFilter, setBranchFilter] = useState<ReviewBranchFilter>("all");
   const [sourceFilterId, setSourceFilterId] = useState("all");
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<"details" | "compare">("details");
+  const [linkCopied, setLinkCopied] = useState(false);
+  const copyLink = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      // Clipboard access can be refused; the address bar still has the link.
+      setLinkCopied(false);
+    }
+  }, []);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [selectionFitToken, setSelectionFitToken] = useState(0);
   const {
@@ -89,6 +107,15 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }) {
     deletedWorkspace,
     loadGraph
   } = useWorkspaceGraphPayload(workspaceId);
+
+  // Keep this browser's "Recent maps" list current.
+  const loadedWorkspaceId = payload?.workspace.id;
+  const loadedQuestion = payload?.workspace.question;
+  useEffect(() => {
+    if (loadedWorkspaceId && loadedQuestion) {
+      rememberMap({ id: loadedWorkspaceId, question: loadedQuestion });
+    }
+  }, [loadedQuestion, loadedWorkspaceId]);
   const {
     selectedNodeId,
     setSelectedNodeId,
@@ -334,10 +361,35 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }) {
   }, [setSelectedNodeId]);
 
   const inspectNode = useCallback((nodeId: string) => {
+    // Clicking a card outside the focused conflict must select *that* card.
+    // Move the focus to the conflict it belongs to, or leave focus mode if it
+    // belongs to none, instead of snapping the selection back into the focus.
+    if (payload && strongestOnly && focusNodeIds && !focusNodeIds.has(nodeId)) {
+      const owningCluster = sortedClusters.find((cluster) =>
+        collectFocusNodeIds(payload.graph, cluster.id)?.has(nodeId)
+      );
+
+      if (owningCluster) {
+        setFocusedClusterId(owningCluster.id);
+      } else {
+        setStrongestOnly(false);
+      }
+    }
+
     setSelectedNodeId(nodeId);
     setSelectionFitToken((value) => value + 1);
+    setInspectorTab("details");
     openInspector();
-  }, [openInspector, setSelectedNodeId]);
+  }, [
+    focusNodeIds,
+    openInspector,
+    payload,
+    setFocusedClusterId,
+    setSelectedNodeId,
+    setStrongestOnly,
+    sortedClusters,
+    strongestOnly
+  ]);
 
   const openMobileFilters = useCallback(() => {
     setMobileFiltersOpen(true);
@@ -559,17 +611,7 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }) {
   }
 
   if (!payload) {
-    return (
-      <main className="workspace-shell">
-        <div className="content-card">
-          <p className="eyebrow">Loading</p>
-          <h1>Preparing workspace...</h1>
-          <p className="muted">
-            The workspace is loading its saved map and source trail.
-          </p>
-        </div>
-      </main>
-    );
+    return <WorkspaceLoading />;
   }
 
   const canFocusUnresolved = hasGapNodes;
@@ -597,8 +639,31 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }) {
     : 0;
   const inspectorKindLabel = formatInspectorKind(selectedNode?.kind);
 
+  const nodeDetails = selectedNode ? (
+    <NodeDetails
+      graph={payload.graph}
+      node={selectedNode}
+      sources={payload.sources}
+      snippets={payload.snippets}
+      onSelectNode={inspectNode}
+    />
+  ) : (
+    <p className="node-details__note">Select a card on the map to see what it says and where it comes from.</p>
+  );
+
   const inspector = (
     <>
+      <ConflictCompare
+        graph={payload.graph}
+        sources={payload.sources}
+        snippets={payload.snippets}
+        clusters={sortedClusters.map((cluster) => ({ id: cluster.id, title: cluster.title }))}
+        focusedClusterId={focusedCluster?.id ?? null}
+        onSelectCluster={setFocusedClusterId}
+        onSelectNode={inspectNode}
+      />
+      <details className="review-tools">
+        <summary className="review-tools__summary">Saved views and filters</summary>
       <CitationPanel
         graph={payload.graph}
         selectedNode={selectedNode}
@@ -627,7 +692,9 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }) {
         onDeleteSavedReviewState={deleteSavedReviewState}
         onSelectNode={inspectNode}
         variant="drawer"
+        sections="review"
       />
+      </details>
       {sourceNoteLimitations ? (
         <details className="content-card workspace-source-limits-card workspace-source-limits-card--drawer" aria-label="Source limitations">
           <summary className="workspace-source-limits-card__header">
@@ -687,26 +754,40 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }) {
         />
 
         <div className="workspace-top-layer" aria-label="Workspace controls">
-          <header className="workspace-command-bar workspace-command-bar--floating">
-            <Link href="/" className="button button--ghost button--small">
-              Home
+          <header className="ws-top">
+            <Link href="/" className="ws-top__home" aria-label="Home">
+              <svg viewBox="0 0 64 64" aria-hidden="true">
+                <rect className="ws-mark__tile" x="2" y="2" width="60" height="60" rx="16" />
+                <path className="ws-mark__link" d="M29.5 25.5 22.5 38M34.5 25.5 41.5 38" />
+                <circle className="ws-mark__question" cx="32" cy="20" r="6" />
+                <circle className="ws-mark__for" cx="20" cy="43" r="6" />
+                <circle className="ws-mark__against" cx="44" cy="43" r="6" />
+              </svg>
             </Link>
-            <div className="workspace-command-bar__title">
-              <p className="eyebrow">Argument map</p>
-              <h1>{payload.workspace.question}</h1>
-            </div>
-            <div className="workspace-command-bar__actions" aria-label="Workspace actions">
+            <h1 className="ws-top__title">{payload.workspace.question}</h1>
+            <RunStatusBanner
+              run={payload.graphRun}
+              starterMode={payload.starterMode}
+              graphSourceLabel={graphSourceLabel}
+              publicGraphQuality={publicGraphQuality}
+              sourceCountLabel={sourceCountLabel}
+              nodeCount={nodeCount}
+              openGapCount={openGapCount}
+              strongestDisagreementScore={strongestDisagreementScore}
+            />
+            <div className="ws-top__actions" aria-label="Workspace actions">
               {!canWrite && payload.workspace.id !== "demo" ? (
-                <div className="workspace-view-only-notice" role="status">
+                <div className="ws-top__viewonly" role="status">
                   <strong>View-only shared workspace</strong>
-                  <span>
+                  <span className="sr-only">
                     You can inspect the graph; changes stay with the creator's browser.
                   </span>
                 </div>
               ) : null}
+              <ThemeToggle className="theme-toggle--compact" />
               {buildActive ? (
                 <button
-                  className="button button--ghost button--small"
+                  className="ws-btn ws-btn--ghost"
                   type="button"
                   onClick={() => void cancelAnalysis()}
                   disabled={!canAnalyze || isCanceling}
@@ -714,53 +795,43 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }) {
                   {isCanceling ? "Canceling..." : "Cancel"}
                 </button>
               ) : null}
+              <details className="ws-menu">
+                <summary className="ws-btn ws-btn--ghost">Export</summary>
+                <div className="ws-menu__list">
+                  <button
+                    className="ws-menu__item"
+                    type="button"
+                    onClick={() => void exportMarkdown()}
+                    disabled={!canWrite || isExportingMarkdown}
+                  >
+                    {isExportingMarkdown ? "Exporting..." : "Export notes"}
+                  </button>
+                  <button
+                    className="ws-menu__item"
+                    type="button"
+                    onClick={() => void exportPng()}
+                    disabled={!canWrite || isExportingPng}
+                  >
+                    {isExportingPng ? "Exporting..." : "Export image"}
+                  </button>
+                </div>
+              </details>
               <button
-                className="button button--primary button--small"
+                className="ws-btn ws-btn--ghost"
                 type="button"
                 onClick={() => void runAnalysis()}
                 disabled={!canAnalyze || buildActive || isCanceling}
               >
                 {buildActive ? "Building..." : payload.latestRun ? "Rebuild graph" : "Build graph"}
               </button>
-              <button
-                className="button button--ghost button--small"
-                type="button"
-                onClick={() => void exportMarkdown()}
-                disabled={!canWrite || isExportingMarkdown}
-              >
-                {isExportingMarkdown ? "Exporting..." : "Export notes"}
-              </button>
-              <button
-                className="button button--ghost button--small"
-                type="button"
-                onClick={() => void exportPng()}
-                disabled={!canWrite || isExportingPng}
-              >
-                {isExportingPng ? "Exporting..." : "Export image"}
+              <button className="ws-btn ws-btn--primary" type="button" onClick={() => void copyLink()}>
+                {linkCopied ? "Link copied" : "Copy link"}
               </button>
             </div>
           </header>
-
-          <RunStatusBanner
-            run={payload.graphRun}
-            starterMode={payload.starterMode}
-            graphSourceLabel={graphSourceLabel}
-            publicGraphQuality={publicGraphQuality}
-            sourceCountLabel={sourceCountLabel}
-            nodeCount={nodeCount}
-            openGapCount={openGapCount}
-            strongestDisagreementScore={strongestDisagreementScore}
-          />
         </div>
 
-        <section className="workspace-floating-toolbar" aria-label="Argument map controls">
-          <div className="workspace-floating-toolbar__header">
-            <div>
-              <p className="eyebrow">Inspect the disagreement</p>
-              <p className="workspace-floating-toolbar__summary">{payload.graph.graphSummary}</p>
-            </div>
-            <GraphLegend compact />
-          </div>
+        <section className="workspace-floating-toolbar ws-toolbar" aria-label="Argument map controls">
           <GraphToolbar
             strongestOnly={strongestOnly}
             unresolvedOnly={unresolvedOnly}
@@ -819,7 +890,10 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }) {
             <button
               type="button"
               className="button button--ghost button--small"
-              onClick={(event) => openInspector(event.currentTarget)}
+              onClick={(event) => {
+                setInspectorTab("compare");
+                openInspector(event.currentTarget);
+              }}
               aria-expanded={inspectorOpen}
               aria-controls="workspace-node-inspector"
             >
@@ -836,25 +910,58 @@ export function WorkspaceScreen({ workspaceId }: { workspaceId: string }) {
           aria-hidden={!inspectorOpen}
         >
           <div className="workspace-inspector-drawer__header">
-            <div>
-              <p className="eyebrow">{inspectorKindLabel}</p>
-              <h2>{selectedNode ? selectedNode.title : "Select a box"}</h2>
-              <p id="workspace-inspector-status" className="workspace-inspector-drawer__status">
-                {selectedNode ? `${selectedNode.kind} details and provenance` : "Select a graph node to inspect its evidence and related gaps."}
+            <div className="workspace-inspector-drawer__titles">
+              <p className="workspace-inspector-drawer__kind" data-node-kind={selectedNode?.kind ?? "none"}>
+                {selectedNode ? getNodeKindLabel(selectedNode.kind) : "Details"}
+              </p>
+              <h2>{selectedNode ? selectedNode.title : "Select a card"}</h2>
+              <p id="workspace-inspector-status" className="sr-only">
+                {selectedNode ? `${selectedNode.kind} details and provenance` : "Select a map card to inspect its evidence and connections."}
               </p>
             </div>
             <button
               type="button"
               ref={inspectorCloseButtonRef}
-              className="button button--ghost button--small"
+              className="workspace-inspector-drawer__close"
               onClick={closeInspector}
               aria-label="Close map inspector"
             >
-              Close
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
+              </svg>
             </button>
           </div>
-          <div className="workspace-inspector-drawer__body">
-            {inspectorOpen ? inspector : null}
+          <div className="workspace-inspector-drawer__tabs" role="tablist" aria-label="Details panel view">
+            <button
+              type="button"
+              role="tab"
+              id="inspector-tab-details"
+              aria-selected={inspectorTab === "details"}
+              aria-controls="inspector-tabpanel"
+              className="workspace-inspector-drawer__tab"
+              onClick={() => setInspectorTab("details")}
+            >
+              Details
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="inspector-tab-compare"
+              aria-selected={inspectorTab === "compare"}
+              aria-controls="inspector-tabpanel"
+              className="workspace-inspector-drawer__tab"
+              onClick={() => setInspectorTab("compare")}
+            >
+              Compare sides
+            </button>
+          </div>
+          <div
+            className="workspace-inspector-drawer__body"
+            id="inspector-tabpanel"
+            role="tabpanel"
+            aria-labelledby={inspectorTab === "details" ? "inspector-tab-details" : "inspector-tab-compare"}
+          >
+            {inspectorOpen ? (inspectorTab === "details" ? nodeDetails : inspector) : null}
           </div>
         </aside>
       </section>

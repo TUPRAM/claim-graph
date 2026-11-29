@@ -97,6 +97,11 @@ function buildStatus(
   };
 }
 
+/**
+ * The map's status, folded into the top bar: a dot, a label and the source
+ * count. The explanation and the remaining facts open on demand, so the bar
+ * stays one line.
+ */
 export function RunStatusBanner({
   run,
   starterMode,
@@ -121,21 +126,22 @@ export function RunStatusBanner({
       : "Main conflict pending";
 
   return (
-    <section className={`status-banner status-banner--public status-banner--${status.tone}`}>
-      <div className="status-banner__summary">
-        <span className="status-banner__dot" aria-hidden="true" />
-        <div>
-          <p className="status-banner__label">{status.label}</p>
-          <p className="status-banner__message">{status.message}</p>
-        </div>
+    <details className={`ws-status ws-status--${status.tone}`}>
+      <summary className="ws-status__summary" aria-label={`Map status: ${status.label}. Show details`}>
+        <span className="ws-status__dot" aria-hidden="true" />
+        <span className="ws-status__label">{status.label}</span>
+        <span className="ws-status__count">{sourceCountLabel}</span>
+      </summary>
+      <div className="ws-status__body">
+        <p className="ws-status__message">{status.message}</p>
+        <ul className="ws-status__facts" aria-label="Map summary">
+          <li>{nodeCount} cards</li>
+          <li>{mainConflictLabel}</li>
+          <li>
+            {openGapCount} open question{openGapCount === 1 ? "" : "s"}
+          </li>
+        </ul>
       </div>
-
-      <div className="status-banner__facts" aria-label="Map summary">
-        <span>{sourceCountLabel}</span>
-        <span>{nodeCount} nodes</span>
-        <span>{mainConflictLabel}</span>
-        <span>{openGapCount} open gaps</span>
-      </div>
-    </section>
+    </details>
   );
 }

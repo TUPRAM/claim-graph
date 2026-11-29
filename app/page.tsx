@@ -1,5 +1,6 @@
+import { visitorMayCreateMaps } from "@/lib/server/guest-access";
+import { HomeSidebar } from "@/components/home/HomeSidebar";
 import Link from "next/link";
-import Image from "next/image";
 import { getClaimGraphRuntimeConfig, getClaimGraphRuntimeInfo } from "@/lib/claimgraph/config";
 import { QuestionComposer } from "@/components/workspace/QuestionComposer";
 import { DEFAULT_DEMO_QUESTION } from "@/lib/demo/graph-template";
@@ -17,6 +18,7 @@ const exampleQuestions = [
 export default async function HomePage() {
   const runtime = getClaimGraphRuntimeInfo();
   const runtimeConfig = getClaimGraphRuntimeConfig();
+  const canCreateMaps = await visitorMayCreateMaps();
   const supportsFileIntake = !isHostedFullModeFileIntakeBlocked({
     mode: runtime.mode
   });
@@ -30,42 +32,39 @@ export default async function HomePage() {
       : "Ask a contested question to create an argument map you can inspect.";
 
   return (
-    <main className="landing-shell landing-shell--minimal">
-      <aside className="minimal-public-rail" aria-label="ClaimGraph navigation">
-        <Link href="/" className="minimal-rail__brand" aria-label="ClaimGraph home">
-          <Image
-            src="/brand/claimgraph-mark.svg"
-            alt=""
-            width={34}
-            height={34}
-            priority
-          />
-        </Link>
-      </aside>
+    <main className="landing-shell landing-shell--minimal home">
+      <HomeSidebar privacyNotice={publicBetaPrivacyCopy()} canCreateMaps={canCreateMaps} />
 
-      <Link href="/workspace/demo" className="minimal-home__demo-link">
-        Open demo
-      </Link>
+      <div className="home__main">
+        <header className="home__header">
+          <Link href="/workspace/demo" className="minimal-home__demo-link">
+            Open demo
+          </Link>
+        </header>
 
-      <section className="minimal-home" aria-labelledby="minimal-home-title">
-        <div className="minimal-home__center" id="map-question">
-          <p className="minimal-home__brand">ClaimGraph</p>
-          <h1 id="minimal-home-title">What disagreement should we map?</h1>
-          <p className="minimal-home__lede">{intakeDescription}</p>
-          <QuestionComposer
-            variant="command"
-            defaultQuestion={DEFAULT_DEMO_QUESTION}
-            runtime={{
-              supportsUrlIntake: runtime.supportsUrlIntake,
-              supportsWebSearch: runtime.supportsWebSearch,
-              supportsFileIntake
-            }}
-            defaultSettings={runtimeConfig.defaultWorkspaceSettings}
-            exampleQuestions={exampleQuestions}
-            privacyNotice={publicBetaPrivacyCopy()}
-          />
-        </div>
-      </section>
+        <section className="minimal-home" aria-labelledby="minimal-home-title">
+          <div className="minimal-home__center" id="map-question">
+            <h1 id="minimal-home-title">What disagreement should we map?</h1>
+            <p className="minimal-home__lede">
+              {canCreateMaps
+                ? intakeDescription
+                : "ClaimGraph turns a contested question into a map of claims, counterclaims and evidence. Explore the demo map to see how it works."}
+            </p>
+            <QuestionComposer
+              variant="command"
+              defaultQuestion=""
+              runtime={{
+                supportsUrlIntake: runtime.supportsUrlIntake,
+                supportsWebSearch: runtime.supportsWebSearch,
+                supportsFileIntake
+              }}
+              defaultSettings={runtimeConfig.defaultWorkspaceSettings}
+              exampleQuestions={canCreateMaps ? exampleQuestions : []}
+              locked={!canCreateMaps}
+            />
+          </div>
+        </section>
+      </div>
     </main>
   );
 }

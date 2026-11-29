@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { rememberMap } from "@/lib/recent-maps";
 import {
   useEffect,
   useId,
@@ -60,7 +61,8 @@ export function QuestionComposer({
   runtime,
   defaultSettings,
   exampleQuestions = [],
-  privacyNotice
+  privacyNotice,
+  locked = false
 }: {
   variant?: "standard" | "command";
   defaultQuestion: string;
@@ -68,6 +70,8 @@ export function QuestionComposer({
   defaultSettings: WorkspaceSettings;
   exampleQuestions?: string[];
   privacyNotice?: string;
+  /** True when this visitor may not create maps (a guest). The box then points to the demo. */
+  locked?: boolean;
 }) {
   const router = useRouter();
   const sourcePanelId = useId();
@@ -283,6 +287,16 @@ export function QuestionComposer({
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    if (locked) {
+      return;
+    }
+
+    if (!question.trim()) {
+      setError("Type a question to map first.");
+      return;
+    }
+
     setIsSubmitting(true);
     setError(null);
 
@@ -330,6 +344,7 @@ export function QuestionComposer({
       const createJson = (await createResponse.json()) as { workspaceId: string };
       pendingWriteCapabilityRef.current = null;
       pendingIdempotencyKeyRef.current = null;
+      rememberMap({ id: createJson.workspaceId, question });
       router.push(`/workspace/${createJson.workspaceId}`);
     } catch (submissionError) {
       const message =
@@ -434,7 +449,11 @@ export function QuestionComposer({
 
   if (variant === "command") {
     return (
-      <form className="composer composer--command" onSubmit={onSubmit}>
+      <form
+        className="composer composer--command"
+        onSubmit={onSubmit}
+        data-busy={isSubmitting ? "true" : undefined}
+      >
         <div className="composer-command__bar">
           <div className="composer-command__leading-actions">
             <button
@@ -446,8 +465,8 @@ export function QuestionComposer({
               aria-controls={sourceMenuOpen ? `${sourcePanelId}-menu` : sourcePanelId}
               data-state={showSources || sourceMenuOpen ? "open" : "closed"}
               onClick={(event) => toggleSourceMenu(event.currentTarget)}
-              hidden={!supportsSourceConfiguration}
-              style={!supportsSourceConfiguration ? { display: "none" } : undefined}
+              hidden={!supportsSourceConfiguration || locked}
+              style={!supportsSourceConfiguration || locked ? { display: "none" } : undefined}
             >
               <span className="composer-command__source-glyph" aria-hidden="true" />
             </button>
@@ -461,20 +480,35 @@ export function QuestionComposer({
               onChange={(event: ChangeEvent<HTMLTextAreaElement>) =>
                 setQuestion(event.target.value)
               }
-              placeholder="Type a disagreement to map..."
+              placeholder={locked ? "Creating a map needs an account" : "Ask a contested question"}
+              disabled={locked}
             />
           </label>
 
           <span className="composer-command__source-summary" aria-live="polite">
-            {sourceSummary}
+            {locked ? "" : sourceSummary}
           </span>
 
+          {locked ? (
+            <a className="composer-command__submit" href="/workspace/demo">
+              Open the demo
+            </a>
+          ) : null}
           <button
             type="submit"
             className="composer-command__submit"
             disabled={isSubmitting}
+            hidden={locked}
+            style={locked ? { display: "none" } : undefined}
           >
-            {isSubmitting ? "Creating..." : "Create map"}
+            {isSubmitting ? (
+              <>
+                <span className="composer-command__spinner" aria-hidden="true" />
+                Creating map
+              </>
+            ) : (
+              "Create map"
+            )}
           </button>
         </div>
 
@@ -515,6 +549,13 @@ export function QuestionComposer({
               <span>Add link</span>
             </button> : null}
           </div>
+        ) : null}
+
+        {locked ? (
+          <p className="composer-command__locked">
+            Accounts are on the way. With one you will be able to map your own questions using
+            your own model key. Until then, the demo map is open to everyone.
+          </p>
         ) : null}
 
         {exampleQuestions.length ? (

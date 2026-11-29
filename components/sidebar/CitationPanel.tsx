@@ -345,6 +345,8 @@ export interface CitationPanelProps {
   onDeleteSavedReviewState: (savedReviewStateId: string) => void;
   onSelectNode: (nodeId: string) => void;
   variant?: "standard" | "drawer";
+  /** "review" renders only the map-wide tools: view controls and the conflict comparison. */
+  sections?: "all" | "review";
 }
 
 export function CitationPanel({
@@ -364,7 +366,8 @@ export function CitationPanel({
   onApplySavedReviewState,
   onDeleteSavedReviewState,
   onSelectNode,
-  variant = "standard"
+  variant = "standard",
+  sections = "all"
 }: CitationPanelProps) {
   const nodeProvenance = getNodeProvenance({
     node: selectedNode,
@@ -632,6 +635,7 @@ export function CitationPanel({
   }
 
   const isDrawerVariant = variant === "drawer";
+  const reviewOnly = sections === "review";
   const selectedNodeKindLabel = buildNodeKindLabel(selectedNode?.kind);
   const selectedNodeTone = selectedNode?.kind ?? "empty";
   const selectedNodeTitle = selectedNode?.title ?? "Select a box";
@@ -676,7 +680,9 @@ export function CitationPanel({
   );
 
   return (
-    <div className={`node-inspector panel-stack${isDrawerVariant ? " panel-stack--drawer" : ""}`}>
+    <div className={`${reviewOnly ? "node-review" : "node-inspector"} panel-stack${isDrawerVariant ? " panel-stack--drawer" : ""}`}>
+      {reviewOnly ? null : (
+      <>
       <section
         className={`panel-card node-inspector__hero node-inspector__hero--${selectedNodeTone}`}
         aria-label="Selected node details"
@@ -899,8 +905,10 @@ export function CitationPanel({
           <p className="muted">This conflict currently has no direct gap node attached to it.</p>
         )}
       </section>
+      </>
+      )}
 
-      <details className="panel-card panel-card--disclosure node-inspector__secondary" open={!isDrawerVariant}>
+      <details className="panel-card panel-card--disclosure node-inspector__secondary" open={reviewOnly || !isDrawerVariant}>
         <summary className="panel-card__disclosure-summary">
           <div>
             <p className="eyebrow">View controls</p>
@@ -1058,7 +1066,7 @@ export function CitationPanel({
       </details>
 
       {clusterInspection ? (
-        <details className="panel-card panel-card--disclosure panel-card--conflict node-inspector__secondary" open={!isDrawerVariant}>
+        <details className="panel-card panel-card--disclosure panel-card--conflict node-inspector__secondary" open={reviewOnly || !isDrawerVariant}>
           <summary className="panel-card__disclosure-summary">
             <div>
               <p className="eyebrow">Main conflict</p>

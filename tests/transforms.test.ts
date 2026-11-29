@@ -283,14 +283,15 @@ describe("collectFocusNodeIds", () => {
     ]);
   });
 
-  it("builds flow nodes with top-to-bottom handles and only labels dependent edges", () => {
+  it("builds routed flow edges and only labels dependent edges", () => {
     const { nodes, edges } = buildFlowGraph(buildGraph());
 
     expect(nodes.every((node) => node.sourcePosition === "bottom")).toBe(true);
     expect(nodes.every((node) => node.targetPosition === "top")).toBe(true);
     expect(edges.find((edge) => edge.id === "edge_gap_claim")?.label).toBe("depends on");
     expect(edges.find((edge) => edge.id === "edge_claim_question")?.label).toBeUndefined();
-    expect(edges.every((edge) => edge.type === "smoothstep")).toBe(true);
+    expect(edges.every((edge) => edge.type === "claim")).toBe(true);
+    expect(edges.every((edge) => edge.sourceHandle && edge.targetHandle)).toBe(true);
   });
 
   it("keeps starter business-cluster evidence cards visible without overlap", () => {
