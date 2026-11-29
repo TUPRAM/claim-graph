@@ -31,7 +31,11 @@ export const metadata: Metadata = {
   description:
     "Graph-first analysis workspace for claims, counterclaims, evidence, gaps, and auditable provenance.",
   icons: {
-    icon: "/icon.svg"
+    icon: [
+      { url: "/favicon.ico", sizes: "48x48" },
+      { url: "/icon.svg", type: "image/svg+xml" }
+    ],
+    apple: "/apple-icon.png"
   },
   openGraph: {
     type: "website",
