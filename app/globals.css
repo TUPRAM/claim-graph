@@ -6223,6 +6223,27 @@ summary:focus-visible {
 /* The source count stays visible at every width: it is how a reader tells a
    sample map from a sourced one. */
 
+/* Narrow screens: the top bar wraps to two rows and the toolbar is one row.
+   The older, much taller bars reserved 304px and 256px here, which left the
+   map almost no room on tablets, phones and short windows. */
+@media (max-width: 820px) {
+  .workspace-shell--map .canvas-shell {
+    inset: 124px 0 76px;
+  }
+}
+
+/* Phones and small tablets: the top bar takes three rows and the toolbar two. */
+@media (max-width: 767px) {
+  .workspace-shell--map .canvas-shell {
+    inset: 166px 0 118px;
+  }
+
+  /* The toolbar spans the screen here, so the zoom buttons sit above it. */
+  .workspace-shell--map .react-flow__controls {
+    bottom: 126px !important;
+  }
+}
+
 @media (max-width: 820px) {
   .ws-top {
     flex-wrap: wrap;
@@ -6247,6 +6268,28 @@ summary:focus-visible {
 
   .workspace-map-board .workspace-floating-toolbar.ws-toolbar {
     max-width: calc(100vw - 24px);
+  }
+}
+
+/* Phones: keep the four top-bar actions on one row inside the bar. */
+@media (max-width: 480px) {
+  .ws-top__actions {
+    flex: 1 1 100%;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .ws-top__actions .ws-btn,
+  .ws-top__actions .ws-menu > summary {
+    padding-inline: 10px;
+  }
+
+  .ws-top__actions > :last-child {
+    margin-left: auto;
+  }
+
+  .ws-top {
+    max-width: 100%;
   }
 }
 
