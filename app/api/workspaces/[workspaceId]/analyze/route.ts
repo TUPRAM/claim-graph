@@ -1,3 +1,4 @@
+import { requireLiveAnalysisAccess } from "@/lib/server/guest-access";
 import { NextResponse } from "next/server";
 import { getClaimGraphRuntimeInfo } from "@/lib/claimgraph/config";
 import { isWorkflowDurableAnalysisEnabled } from "@/lib/server/durable-analysis";
@@ -108,6 +109,19 @@ export async function POST(
   context: { params: Promise<{ workspaceId: string }> }
 ) {
   const workspaceId = await getWorkspaceId(context);
+
+  // Guests may never start live analysis: it would spend the deployment's own
+  // provider key. The shared demo is exempt because it only returns its
+  // curated map. This check runs before any workspace lookup, so it reveals
+  // nothing about which workspaces exist.
+  if (workspaceId !== "demo") {
+    const guestRejection = requireLiveAnalysisAccess(request);
+
+    if (guestRejection) {
+      return guestRejection;
+    }
+  }
+
   const store = await getClaimGraphStore();
   const workspace = await store.getWorkspace(workspaceId);
 
