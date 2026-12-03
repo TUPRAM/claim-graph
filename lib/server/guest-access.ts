@@ -5,9 +5,15 @@ import { hasDevSessionFromCookies, hasDevSessionFromRequest } from "@/lib/server
  * What a visitor without an account may do.
  *
  * ClaimGraph has no accounts yet. Until it does, a visitor is a guest, and a
- * guest may only read: the demo map and maps shared by link. Creating a map
- * and starting analysis are refused, so a guest can never spend the
- * deployment's own model-provider key.
+ * guest may only read: the demo map and maps shared by link. Creating a map,
+ * starting analysis and uploading files are refused, so a guest can never
+ * spend the deployment's own model-provider key or add stored content.
+ *
+ * The upload check matters for maps made before the lock: their owners still
+ * hold a write capability, and without it they could keep adding files.
+ * Removing data (deleting a file or a whole map, cancelling a run) stays open
+ * to capability holders, so earlier owners can still clean up after
+ * themselves.
  *
  * The default is the locked policy. `CLAIMGRAPH_GUEST_ACCESS=open` restores
  * the earlier behaviour (anyone may create and analyse) and is meant for local
@@ -51,6 +57,15 @@ export function requireLiveAnalysisAccess(request: Request) {
     ? null
     : accountRequired(
         "Building a map needs an account with its own model key, and accounts are not available yet."
+      );
+}
+
+/** Returns a 403 response when this request may not upload files, else null. */
+export function requireFileUploadAccess(request: Request) {
+  return requestIsAllowed(request)
+    ? null
+    : accountRequired(
+        "Adding files to a map needs an account, and accounts are not available yet."
       );
 }
 
