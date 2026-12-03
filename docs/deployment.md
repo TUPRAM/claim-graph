@@ -41,13 +41,15 @@ secret store.
 
 ClaimGraph has no accounts yet, so every visitor is a guest. By default a guest
 may only read: the demo map and maps shared by link. Creating a map, starting
-analysis and uploading files return `403` with `code: "account_required"`, so a
-visitor cannot spend the deployment's model-provider key or add stored content.
-The upload check also applies to maps made before the lock, whose owners still
-hold a write capability. Those owners can still delete files, delete the map and
-cancel a run. A signed-in developer session is still allowed through.
+analysis, uploading files and storing a PNG export on the server return `403`
+with `code: "account_required"`, so a visitor cannot spend the deployment's
+model-provider key or add stored content. The upload and PNG checks also apply
+to maps made before the lock, whose owners still hold a write capability. Those
+owners can still download a PNG (it is captured in the browser), delete files,
+delete the map and cancel a run. A signed-in developer session is still allowed
+through.
 
-`CLAIMGRAPH_GUEST_ACCESS=open` restores open creation, analysis and uploads. Use it for
+`CLAIMGRAPH_GUEST_ACCESS=open` restores open creation, analysis, uploads and PNG export storage. Use it for
 local development and automated tests only, never in production.
 
 ## Required production boundaries

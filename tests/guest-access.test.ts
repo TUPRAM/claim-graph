@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -9,6 +9,7 @@ import {
 import {
   ACCOUNT_REQUIRED_CODE,
   getGuestAccessPolicy,
+  requireExportArtifactStorageAccess,
   requireFileUploadAccess,
   requireLiveAnalysisAccess,
   requireMapCreationAccess
@@ -54,7 +55,8 @@ describe("guest access policy", () => {
     for (const check of [
       requireMapCreationAccess,
       requireLiveAnalysisAccess,
-      requireFileUploadAccess
+      requireFileUploadAccess,
+      requireExportArtifactStorageAccess
     ]) {
       const response = check(guestRequest("/api/workspaces"));
 
@@ -71,6 +73,7 @@ describe("guest access policy", () => {
     expect(requireMapCreationAccess(request)).toBeNull();
     expect(requireLiveAnalysisAccess(request)).toBeNull();
     expect(requireFileUploadAccess(request)).toBeNull();
+    expect(requireExportArtifactStorageAccess(request)).toBeNull();
   });
 
   it("does not accept a forged developer cookie", () => {
@@ -80,6 +83,7 @@ describe("guest access policy", () => {
 
     expect(requireMapCreationAccess(request)?.status).toBe(403);
     expect(requireFileUploadAccess(request)?.status).toBe(403);
+    expect(requireExportArtifactStorageAccess(request)?.status).toBe(403);
   });
 
   it("rejects a guest at the create route before anything is stored", async () => {
@@ -111,6 +115,9 @@ describe("guest access policy", () => {
     expect(requireMapCreationAccess(guestRequest("/api/workspaces"))).toBeNull();
     expect(requireLiveAnalysisAccess(guestRequest("/api/workspaces/x/analyze"))).toBeNull();
     expect(requireFileUploadAccess(guestRequest("/api/workspaces/x/files"))).toBeNull();
+    expect(
+      requireExportArtifactStorageAccess(guestRequest("/api/workspaces/x/export/png"))
+    ).toBeNull();
   });
 });
 
@@ -228,6 +235,123 @@ describe("guest access for maps made before the lock", () => {
     );
 
     expect(response.status).toBe(200);
+  });
+
+  const PNG_DATA_URL = `data:image/png;base64,${Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00
+  ]).toString("base64")}`;
+
+  function pngExportRequest(
+    workspaceId: string,
+    headers: Record<string, string>,
+    body: Record<string, unknown>
+  ) {
+    return guestRequest(`/api/workspaces/${workspaceId}/export/png`, {
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body)
+    });
+  }
+
+  // Export copies stored on local object storage for this map.
+  function storedExportsFor(workspaceId: string) {
+    const directory = path.join(testDataDir, "exports", workspaceId);
+
+    return existsSync(directory) ? readdirSync(directory) : [];
+  }
+
+  it("refuses to store a PNG export from a guest holding a valid write capability", async () => {
+    const { workspaceId, capability } = await createPreLockWorkspace();
+    const { POST: exportPng } = await import(
+      "@/app/api/workspaces/[workspaceId]/export/png/route"
+    );
+
+    const response = await exportPng(
+      pngExportRequest(
+        workspaceId,
+        { [WORKSPACE_WRITE_CAPABILITY_HEADER]: capability },
+        { success: true, pngDataUrl: PNG_DATA_URL }
+      ),
+      workspaceContext(workspaceId)
+    );
+
+    expect(response.status).toBe(403);
+    expect((await response.json()).code).toBe(ACCOUNT_REQUIRED_CODE);
+    expect(storedExportsFor(workspaceId)).toHaveLength(0);
+  });
+
+  it("still lets that guest log an export that carries no image", async () => {
+    const { workspaceId, capability } = await createPreLockWorkspace();
+    const { POST: exportPng } = await import(
+      "@/app/api/workspaces/[workspaceId]/export/png/route"
+    );
+
+    const response = await exportPng(
+      pngExportRequest(
+        workspaceId,
+        { [WORKSPACE_WRITE_CAPABILITY_HEADER]: capability },
+        { success: false, errorMessage: "The browser capture failed." }
+      ),
+      workspaceContext(workspaceId)
+    );
+
+    expect(response.status).toBe(200);
+  });
+
+  it("still returns the browser-capture contract to a guest", async () => {
+    const { workspaceId } = await createPreLockWorkspace();
+    const { POST: exportPng } = await import(
+      "@/app/api/workspaces/[workspaceId]/export/png/route"
+    );
+
+    const response = await exportPng(
+      guestRequest(`/api/workspaces/${workspaceId}/export/png`),
+      workspaceContext(workspaceId)
+    );
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).mode).toBe("client_capture");
+  });
+
+  it("still lets a signed-in developer session store a PNG export", async () => {
+    const { workspaceId, capability } = await createPreLockWorkspace();
+    const { POST: exportPng } = await import(
+      "@/app/api/workspaces/[workspaceId]/export/png/route"
+    );
+
+    const response = await exportPng(
+      pngExportRequest(
+        workspaceId,
+        {
+          [WORKSPACE_WRITE_CAPABILITY_HEADER]: capability,
+          cookie: `${DEV_SESSION_COOKIE_NAME}=${createDevSessionCookieValue()}`
+        },
+        { success: true, pngDataUrl: PNG_DATA_URL }
+      ),
+      workspaceContext(workspaceId)
+    );
+
+    expect(response.status).toBe(200);
+    expect(storedExportsFor(workspaceId)).toHaveLength(1);
+  });
+
+  it("still lets the capability holder store a PNG export when the policy is open", async () => {
+    const { workspaceId, capability } = await createPreLockWorkspace();
+    process.env.CLAIMGRAPH_GUEST_ACCESS = "open";
+    const { POST: exportPng } = await import(
+      "@/app/api/workspaces/[workspaceId]/export/png/route"
+    );
+
+    const response = await exportPng(
+      pngExportRequest(
+        workspaceId,
+        { [WORKSPACE_WRITE_CAPABILITY_HEADER]: capability },
+        { success: true, pngDataUrl: PNG_DATA_URL }
+      ),
+      workspaceContext(workspaceId)
+    );
+
+    expect(response.status).toBe(200);
+    expect(storedExportsFor(workspaceId)).toHaveLength(1);
   });
 
   it("still lets the capability holder delete the map they made", async () => {

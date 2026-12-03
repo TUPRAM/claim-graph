@@ -6,11 +6,13 @@ import { hasDevSessionFromCookies, hasDevSessionFromRequest } from "@/lib/server
  *
  * ClaimGraph has no accounts yet. Until it does, a visitor is a guest, and a
  * guest may only read: the demo map and maps shared by link. Creating a map,
- * starting analysis and uploading files are refused, so a guest can never
- * spend the deployment's own model-provider key or add stored content.
+ * starting analysis, uploading files and storing a PNG export copy are
+ * refused, so a guest can never spend the deployment's own model-provider key
+ * or add stored content.
  *
- * The upload check matters for maps made before the lock: their owners still
- * hold a write capability, and without it they could keep adding files.
+ * The upload and PNG checks matter for maps made before the lock: their owners
+ * still hold a write capability, and without these checks they could keep
+ * adding files or browser-supplied PNG bytes to object storage.
  * Removing data (deleting a file or a whole map, cancelling a run) stays open
  * to capability holders, so earlier owners can still clean up after
  * themselves.
@@ -66,6 +68,19 @@ export function requireFileUploadAccess(request: Request) {
     ? null
     : accountRequired(
         "Adding files to a map needs an account, and accounts are not available yet."
+      );
+}
+
+/**
+ * Returns a 403 response when this request may not store a browser-captured
+ * PNG export on the server, else null. The download itself happens in the
+ * browser and is unaffected.
+ */
+export function requireExportArtifactStorageAccess(request: Request) {
+  return requestIsAllowed(request)
+    ? null
+    : accountRequired(
+        "Saving a PNG export on the server needs an account, and accounts are not available yet. Your download is not affected."
       );
 }
 
