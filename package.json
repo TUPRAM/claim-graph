@@ -44,7 +44,7 @@
     "@types/react-dom": "19.2.3",
     "jsdom": "27.4.0",
     "typescript": "6.0.3",
-    "vitest": "4.1.10"
+    "vitest": "4.1.12"
   },
   "overrides": {
     "next": {
@@ -58,6 +58,10 @@
     },
     "@vercel/cli-config": {
       "zod": "$zod"
+    },
+    "minimatch": "^11.0.8",
+    "filelist": {
+      "minimatch": "5.1.9"
     }
   }
 }
