@@ -13,6 +13,7 @@ import {
   enqueueOrphanObjectCleanup,
   scheduleExportRetention
 } from "@/lib/server/retention-cleanup";
+import { requireExportArtifactStorageAccess } from "@/lib/server/guest-access";
 import { getPublicBetaPolicy } from "@/lib/server/public-beta-policy";
 import { tryRecordOperationalEvent } from "@/lib/server/operational-events";
 import { getClaimGraphStore } from "@/lib/server/storage/store-factory";
@@ -122,6 +123,18 @@ export async function POST(
       { error: "Invalid PNG export request." },
       { status: 400 }
     );
+  }
+
+  // Storing the PNG puts browser-supplied bytes in object storage, so guests
+  // may not do it, even on a map they made before the guest lock and still
+  // hold the write capability for. Logging an export without the image stays
+  // open to capability holders, and the download never touches the server.
+  if (observabilityRequest.pngDataUrl) {
+    const guestRejection = requireExportArtifactStorageAccess(request);
+
+    if (guestRejection) {
+      return guestRejection;
+    }
   }
 
   const idempotencyKey = request.headers.get("idempotency-key")?.trim();
