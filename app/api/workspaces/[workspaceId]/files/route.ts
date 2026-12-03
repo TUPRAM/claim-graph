@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireFileUploadAccess } from "@/lib/server/guest-access";
 import { reconcileLatestWorkspaceRunForRead } from "@/lib/server/analyze-runner";
 import {
   FileUploadError,
@@ -138,6 +139,15 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ workspaceId: string }> }
 ) {
+  // Guests may not add files, even to a map they created before the guest
+  // lock and still hold the write capability for. This runs before the
+  // workspace lookup, so it reveals nothing about which workspaces exist.
+  const guestRejection = requireFileUploadAccess(request);
+
+  if (guestRejection) {
+    return guestRejection;
+  }
+
   const workspaceId = await getWorkspaceId(context);
   const store = await getClaimGraphStore();
   const workspace = await store.getWorkspace(workspaceId);
